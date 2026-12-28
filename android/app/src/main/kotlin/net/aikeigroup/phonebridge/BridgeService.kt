@@ -1,14 +1,18 @@
 package net.aikeigroup.phonebridge
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import net.aikeigroup.phonebridge.audio.Gain
 import net.aikeigroup.phonebridge.audio.JitterBuffer
 import net.aikeigroup.phonebridge.audio.Mic
@@ -36,30 +40,102 @@ class BridgeService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        startForeground(NOTIF_ID, buildNotification("Menghubungkan..."))
+
+        val settings = Settings(this)
+        val hasMicPermission = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        val useMicFgs = settings.micEnabled && hasMicPermission
+
+        val notification = buildNotification("Menghubungkan...")
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                var fgsType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                if (useMicFgs) {
+                    fgsType = fgsType or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                }
+                startForeground(NOTIF_ID, notification, fgsType)
+            } else {
+                startForeground(NOTIF_ID, notification)
+            }
+        } catch (e: Exception) {
+            // Never crash the app if the OS refuses foreground service start.
+            lastStatus = "Gagal memulai service: ${e.message}"
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         if (running.compareAndSet(false, true)) {
-            worker = Thread(::runLoop, "PhoneBridge-IO").also { it.start() }
+            lastStatus = "Menghubungkan ke ${settings.host}:${settings.port}..."
+            worker = Thread({
+                try {
+                    runLoop()
+                } catch (e: Exception) {
+                    lastStatus = "Error: ${e.message}"
+                } finally {
+                    stopBridge()
+                    stopSelf()
+                }
+            }, "PhoneBridge-IO").also { it.start() }
         }
         return START_STICKY
+    }
+
+    private fun updateNotification(status: String) {
+        lastStatus = status
+        try {
+            val mgr = getSystemService(NotificationManager::class.java)
+            mgr.notify(NOTIF_ID, buildNotification(status))
+        } catch (_: Exception) {
+            // Ignore notification update errors on restricted devices.
+        }
     }
 
     private fun runLoop() {
         val settings = Settings(this)
         if (settings.host.isBlank() || settings.pairingKeyHex.length != 64) {
+            updateNotification("Belum dipasangkan (pindai QR dulu)")
             running.set(false)
             return
         }
-        val key = Crypto.hexDecode(settings.pairingKeyHex)
+        val key = try {
+            Crypto.hexDecode(settings.pairingKeyHex)
+        } catch (_: Exception) {
+            updateNotification("Kunci pairing tidak valid")
+            running.set(false)
+            return
+        }
         val session = Session(key)
         val jitter = JitterBuffer(frameMs = 5, frameBytes = 960)
-        val net = Transport(settings.host, settings.port)
+        val net = try {
+            Transport(settings.host, settings.port)
+        } catch (e: Exception) {
+            updateNotification("Gagal membuka UDP: ${e.message}")
+            running.set(false)
+            return
+        }
         transport = net
 
         if (settings.speakerEnabled) {
-            speaker = Speaker().also { it.start() }
+            try {
+                speaker = Speaker().also { it.start() }
+            } catch (e: Exception) {
+                speaker = null
+                updateNotification("Speaker gagal: ${e.message}")
+            }
         }
-        if (settings.micEnabled) {
-            mic = Mic().also { it.start() }
+        val hasMicPerm = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (settings.micEnabled && hasMicPerm) {
+            try {
+                mic = Mic().also { it.start() }
+            } catch (e: Exception) {
+                mic = null
+                updateNotification("Mikrofon gagal: ${e.message}")
+            }
         }
 
         activeService = this
@@ -67,16 +143,27 @@ class BridgeService : Service() {
         var lastPing = System.currentTimeMillis()
         var lastPong = lastPing
         var lastRetry = lastPing
+        var lastHello = lastPing
         var micSeq = 0L
         var micSamplePos = 0L
 
         while (running.get()) {
             val now = System.currentTimeMillis()
+            if (session.state == SessionState.CONNECTING && now - lastHello >= 1_500L) {
+                try {
+                    net.send(session.buildHello(Build.MODEL ?: "Android"))
+                } catch (_: Exception) {
+                }
+                lastHello = now
+            }
             if (session.state == SessionState.CONNECTED && now - lastPing >= 1_000L) {
                 session.crypto?.let { c ->
                     val ts = ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN).putLong(now).array()
                     val hdr = Header(PacketConstants.TYPE_PING, PacketConstants.STREAM_CONTROL, 0, session.sessionId, 0)
-                    net.send(c.seal(hdr, ts))
+                    try {
+                        net.send(c.seal(hdr, ts))
+                    } catch (_: Exception) {
+                    }
                 }
                 lastPing = now
             }
@@ -86,6 +173,14 @@ class BridgeService : Service() {
             }
             if (session.state == SessionState.CONNECTED && now - lastPong > 5_000L) {
                 session.disconnect(reconnect = true)
+                updateNotification("Menyambung ulang...")
+            }
+            if (session.state == SessionState.RECONNECTING && now - lastHello >= 2_000L) {
+                try {
+                    net.send(session.buildHello(Build.MODEL ?: "Android"))
+                } catch (_: Exception) {
+                }
+                lastHello = now
             }
 
             // Send queued input packets from DisplayActivity / TouchpadActivity
@@ -94,7 +189,10 @@ class BridgeService : Service() {
                 while (c != null) {
                     val payload = pendingInputs.poll() ?: break
                     val hdr = Header(PacketConstants.TYPE_INPUT, PacketConstants.STREAM_INPUT, 0, session.sessionId, 0)
-                    net.send(c.seal(hdr, payload))
+                    try {
+                        net.send(c.seal(hdr, payload))
+                    } catch (_: Exception) {
+                    }
                 }
                 // Stream microphone uplink if enabled
                 val m = mic
@@ -107,7 +205,10 @@ class BridgeService : Service() {
                         audioPayload.putInt(micSamplePos.toInt())
                         audioPayload.put(pcm)
                         val hdr = Header(PacketConstants.TYPE_AUDIO, PacketConstants.STREAM_MIC, 0, session.sessionId, 0)
-                        net.send(c.seal(hdr, audioPayload.array()))
+                        try {
+                            net.send(c.seal(hdr, audioPayload.array()))
+                        } catch (_: Exception) {
+                        }
                         micSeq++
                         micSamplePos += (pcm.size / 2)
                     }
@@ -116,8 +217,12 @@ class BridgeService : Service() {
 
             val incoming = net.receive() ?: continue
             if (session.state == SessionState.CONNECTING) {
-                if (session.handleHelloAck(incoming)) {
-                    lastPong = System.currentTimeMillis()
+                try {
+                    if (session.handleHelloAck(incoming)) {
+                        lastPong = System.currentTimeMillis()
+                        updateNotification("Terhubung ke ${settings.host}:${settings.port}")
+                    }
+                } catch (_: Exception) {
                 }
                 continue
             }
@@ -197,6 +302,11 @@ class BridgeService : Service() {
 
         @Volatile
         private var activeService: BridgeService? = null
+
+        @Volatile
+        var lastStatus: String = "Terputus"
+
+        fun isRunning(): Boolean = activeService?.running?.get() == true
 
         fun enqueueInput(payload: ByteArray) {
             activeService?.pendingInputs?.offer(payload)
