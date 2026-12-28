@@ -36,15 +36,28 @@ fn cmd_devices() -> Result<()> {
     Ok(())
 }
 
+fn detect_local_ip() -> String {
+    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+        if sock.connect("8.8.8.8:80").is_ok() {
+            if let Ok(addr) = sock.local_addr() {
+                if !addr.ip().is_loopback() && !addr.ip().is_unspecified() {
+                    return addr.ip().to_string();
+                }
+            }
+        }
+    }
+    "127.0.0.1".to_string()
+}
+
 fn cmd_pair(cfg: &Config) -> Result<()> {
     let key = cfg.pairing_key()?;
     let ip = if cfg.bind_ip == "0.0.0.0" {
-        "192.168.1.10"
+        detect_local_ip()
     } else {
-        &cfg.bind_ip
+        cfg.bind_ip.clone()
     };
-    let uri = build_pairing_uri(ip, cfg.port, &key);
-    println!("Pairing URI (keep private; do not share publicly):");
+    let uri = build_pairing_uri(&ip, cfg.port, &key);
+    println!("Pairing URI (simpan pribadi, jangan bagikan ke publik):");
     println!("{uri}\n");
     println!("{}", render_ascii_qr(&uri)?);
     Ok(())
@@ -141,22 +154,66 @@ fn cmd_run(cfg: &Config) -> Result<()> {
     }
 }
 
-fn main() -> Result<()> {
-    let args: Vec<String> = env::args().collect();
-    let cfg_path = Config::default_path();
-    let cfg = if cfg_path.exists() {
-        Config::load(&cfg_path)?
-    } else {
-        Config::generate_default()
-    };
+fn pause_before_exit() {
+    use std::io::{self, Write};
+    print!("\nTekan Enter untuk keluar...");
+    let _ = io::stdout().flush();
+    let mut line = String::new();
+    let _ = io::stdin().read_line(&mut line);
+}
 
-    match args.get(1).map(String::as_str) {
-        Some("devices") => cmd_devices(),
-        Some("pair") => cmd_pair(&cfg),
-        Some("run") => cmd_run(&cfg),
-        _ => {
-            print_usage();
-            Ok(())
+fn cmd_interactive(cfg: &Config) -> Result<()> {
+    println!("=== PhoneBridge Windows Host ===");
+    println!("Port UDP       : {}", cfg.port);
+    println!("Boost Output   : {}%", cfg.speaker_gain_percent);
+    println!("Boost Input    : {}%", cfg.mic_gain_percent);
+    println!();
+    println!("Perintah CLI yang tersedia:");
+    println!("  phonebridge run       Jalankan server UDP");
+    println!("  phonebridge devices   Lihat daftar perangkat audio");
+    println!("  phonebridge pair      Tampilkan QR pairing");
+    println!();
+    cmd_pair(cfg)?;
+    println!("\nMenjalankan server (tutup jendela ini atau tekan Ctrl+C untuk berhenti)...");
+    cmd_run(cfg)
+}
+
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    let no_args = args.len() <= 1;
+
+    let result = (|| -> Result<()> {
+        let cfg_path = Config::default_path();
+        let cfg = if cfg_path.exists() {
+            Config::load(&cfg_path)?
+        } else {
+            let generated = Config::generate_default();
+            let _ = generated.save(&cfg_path);
+            generated
+        };
+
+        match args.get(1).map(String::as_str) {
+            Some("devices") => cmd_devices(),
+            Some("pair") => cmd_pair(&cfg),
+            Some("run") => cmd_run(&cfg),
+            Some("--help") | Some("-h") | Some("help") => {
+                print_usage();
+                Ok(())
+            }
+            Some(other) => {
+                eprintln!("Perintah tidak dikenal: {other}\n");
+                print_usage();
+                Ok(())
+            }
+            None => cmd_interactive(&cfg),
         }
+    })();
+
+    if let Err(err) = result {
+        eprintln!("\nError: {err:#}");
+        if no_args {
+            pause_before_exit();
+        }
+        std::process::exit(1);
     }
 }
