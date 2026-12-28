@@ -19,8 +19,7 @@ impl LoopbackCapture {
     pub fn start(&mut self) -> Result<()> {
         // Initialize WASAPI loopback in shared mode targeting 48 kHz stereo s16le.
         let _ = wasapi::initialize_mta();
-        let enumerator = wasapi::DeviceEnumerator::new()?;
-        let _device = enumerator.get_default_device(&wasapi::Direction::Render)?;
+        let _device = wasapi::get_default_device(&wasapi::Direction::Render)?;
         self.running = true;
         Ok(())
     }
@@ -41,8 +40,7 @@ impl LoopbackCapture {
     #[cfg(windows)]
     pub fn list_render_devices() -> Result<Vec<String>> {
         let _ = wasapi::initialize_mta();
-        let enumerator = wasapi::DeviceEnumerator::new()?;
-        let collection = enumerator.get_device_collection(&wasapi::Direction::Render)?;
+        let collection = wasapi::DeviceCollection::new(&wasapi::Direction::Render)?;
         let count = collection.get_nbr_devices()?;
         let mut names = Vec::with_capacity(count as usize);
         for i in 0..count {

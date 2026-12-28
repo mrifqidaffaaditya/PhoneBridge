@@ -19,8 +19,7 @@ impl CableRender {
     #[cfg(windows)]
     pub fn open(&mut self) -> Result<()> {
         let _ = wasapi::initialize_mta();
-        let enumerator = wasapi::DeviceEnumerator::new()?;
-        let collection = enumerator.get_device_collection(&wasapi::Direction::Render)?;
+        let collection = wasapi::DeviceCollection::new(&wasapi::Direction::Render)?;
         let count = collection.get_nbr_devices()?;
         for i in 0..count {
             if let Ok(dev) = collection.get_device_at_index(i) {
