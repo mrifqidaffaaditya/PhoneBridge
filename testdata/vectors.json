@@ -1,0 +1,56 @@
+{
+  "comment": "Synthetic test vectors ONLY. Do NOT use these keys in production.",
+  "version": 1,
+  "pairing_key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "client_nonce_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+  "server_nonce_hex": "b0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+  "session_id": 305419896,
+  "derived_keys": {
+    "handshake_c2s_hex": "2c6dc8c8bd72e268fb750f4685083d21a09c1226545bec12919f387beadebc33",
+    "handshake_s2c_hex": "256ec459d17fa750cb72781d986b32e6cbb33c468b2cd8f4990484318a3d8a68",
+    "session_c2s_hex": "742744eb5b365abd89a1dc8fe3ceea2502c58217237051a1b452a6d38d4ccf3c",
+    "session_s2c_hex": "c8636f8b5533ec017b13b5151b94baaff912afccf7c21514d49ed4f29617a8f4"
+  },
+  "packets": {
+    "hello": {
+      "direction": "c2s",
+      "is_handshake": true,
+      "aead_nonce_hex": "112233445566778899aabbcc",
+      "header_hex": "5042010100000000000000000000000000000000",
+      "plaintext_hex": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf09506978656c54657374",
+      "wire_hex": "5042010100000000000000000000000000000000112233445566778899aabbcc3ae4b85c43470e3cce36028bd12cad4e62e8c750a5a7f796c4dc25d09275567b41b87a550d8ea4c2a457"
+    },
+    "hello_ack": {
+      "direction": "s2c",
+      "is_handshake": true,
+      "aead_nonce_hex": "ccbbbaa99887766554433221",
+      "header_hex": "5042010200000000123456780000000000000000",
+      "plaintext_hex": "b0b1b2b3b4b5b6b7b8b9babbbcbdbebf12345678",
+      "wire_hex": "5042010200000000123456780000000000000000ccbbbaa9988776655443322170f27137e688fa67dc38edfea43be4c585d307a673cbdd047318042df98ddf6d8f6e42b8"
+    },
+    "audio_speaker": {
+      "direction": "s2c",
+      "is_handshake": false,
+      "counter": 1,
+      "header_hex": "5042010301000000123456780000000000000001",
+      "plaintext_hex": "0000002a000027600000e80318fcff7f",
+      "wire_hex": "5042010301000000123456780000000000000001a0a238a3882220ff41519b02f27fb4df54b5542a10d0cdad3962a53325034bb7"
+    },
+    "ping": {
+      "direction": "c2s",
+      "is_handshake": false,
+      "counter": 1,
+      "header_hex": "5042010800000000123456780000000000000001",
+      "plaintext_hex": "000001940bebf2fb",
+      "wire_hex": "5042010800000000123456780000000000000001f540673e12090bf58cb361d9745c2b294c098568a52ff25a"
+    },
+    "input_touch_down": {
+      "direction": "c2s",
+      "is_handshake": false,
+      "counter": 2,
+      "header_hex": "5042010504000000123456780000000000000002",
+      "plaintext_hex": "00000007028000400001",
+      "wire_hex": "50420105040000001234567800000000000000021bc7be998f52ce72d4b98408fe9a7dd4a90e5f9ac637abc48081"
+    }
+  }
+}

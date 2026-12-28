@@ -1,0 +1,19 @@
+# Rust
+windows/target/
+windows/Cargo.lock
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+*.keystore
+
+# Local config & secrets (never commit keys)
+config.toml
+*.env
+.DS_Store
+__pycache__/
+*.pyc

@@ -1,0 +1,140 @@
+use anyhow::Result;
+use std::env;
+use std::time::{Duration, Instant};
+
+use phonebridge::audio::loopback::LoopbackCapture;
+use phonebridge::config::Config;
+use phonebridge::input::inject::InputEvent;
+use phonebridge::input::mapping::enable_per_monitor_dpi_awareness;
+use phonebridge::net::packet::{
+    decode_ping_pong, encode_ack, encode_ping_pong, Header, PacketType, StreamId,
+};
+use phonebridge::net::socket::BridgeSocket;
+use phonebridge::pairing::qr::{build_pairing_uri, render_ascii_qr};
+use phonebridge::session::ServerSession;
+
+fn print_usage() {
+    eprintln!("PhoneBridge Windows host");
+    eprintln!("Usage:");
+    eprintln!("  phonebridge run       Start UDP server on configured port");
+    eprintln!("  phonebridge devices   List available audio render devices");
+    eprintln!("  phonebridge pair      Print pairing URI and QR code");
+}
+
+fn cmd_devices() -> Result<()> {
+    let devices = LoopbackCapture::list_render_devices()?;
+    if devices.is_empty() {
+        println!("No Windows WASAPI render devices available on this platform.");
+    } else {
+        for (idx, name) in devices.iter().enumerate() {
+            println!("[{idx}] {name}");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_pair(cfg: &Config) -> Result<()> {
+    let key = cfg.pairing_key()?;
+    let ip = if cfg.bind_ip == "0.0.0.0" {
+        "192.168.1.10"
+    } else {
+        &cfg.bind_ip
+    };
+    let uri = build_pairing_uri(ip, cfg.port, &key);
+    println!("Pairing URI (keep private; do not share publicly):");
+    println!("{uri}\n");
+    println!("{}", render_ascii_qr(&uri)?);
+    Ok(())
+}
+
+fn cmd_run(cfg: &Config) -> Result<()> {
+    enable_per_monitor_dpi_awareness();
+    let bind_addr = format!("{}:{}", cfg.bind_ip, cfg.port);
+    let socket = BridgeSocket::bind(&bind_addr)?;
+    let mut session = ServerSession::new(cfg.pairing_key()?)?;
+    println!("PhoneBridge listening on {}", socket.local_addr()?);
+
+    loop {
+        if let Some((buf, peer)) = socket.recv_from()? {
+            if let Ok(hdr) = Header::decode(&buf) {
+                if hdr.packet_type == PacketType::Hello {
+                    if let Ok(ack) = session.handle_hello(&buf, peer) {
+                        let _ = socket.send_to(&ack, peer);
+                    }
+                    continue;
+                }
+            }
+
+            if let Ok((hdr, payload)) = session.open_packet(&buf, peer) {
+                match hdr.packet_type {
+                    PacketType::Ping => {
+                        if let Ok(ts) = decode_ping_pong(&payload) {
+                            if let Some(crypto) = session.active_crypto.as_mut() {
+                                let pong_hdr = Header {
+                                    packet_type: PacketType::Pong,
+                                    stream: StreamId::Control,
+                                    flags: 0,
+                                    session: hdr.session,
+                                    counter: 0,
+                                };
+                                if let Ok(wire) = crypto.seal(pong_hdr, &encode_ping_pong(ts)) {
+                                    let _ = socket.send_to(&wire, peer);
+                                }
+                            }
+                        }
+                    }
+                    PacketType::Input => {
+                        if let Ok((event_id, ev)) = InputEvent::decode(&payload) {
+                            let reliable = ev.is_reliable();
+                            if session.input_state.should_apply(event_id, reliable) {
+                                let _ = session.input_state.inject(&ev);
+                            }
+                            if reliable {
+                                if let Some(crypto) = session.active_crypto.as_mut() {
+                                    let ack_hdr = Header {
+                                        packet_type: PacketType::Ack,
+                                        stream: StreamId::Input,
+                                        flags: 0,
+                                        session: hdr.session,
+                                        counter: 0,
+                                    };
+                                    if let Ok(wire) = crypto.seal(ack_hdr, &encode_ack(event_id)) {
+                                        let _ = socket.send_to(&wire, peer);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    PacketType::Stop => {
+                        session.transition_disconnected(false);
+                    }
+                    _ => {}
+                }
+            }
+        } else if session.state == phonebridge::session::SessionState::Connected
+            && Instant::now().duration_since(session.last_activity) > Duration::from_secs(5)
+        {
+            session.transition_disconnected(true);
+        }
+    }
+}
+
+fn main() -> Result<()> {
+    let args: Vec<String> = env::args().collect();
+    let cfg_path = Config::default_path();
+    let cfg = if cfg_path.exists() {
+        Config::load(&cfg_path)?
+    } else {
+        Config::generate_default()
+    };
+
+    match args.get(1).map(String::as_str) {
+        Some("devices") => cmd_devices(),
+        Some("pair") => cmd_pair(&cfg),
+        Some("run") => cmd_run(&cfg),
+        _ => {
+            print_usage();
+            Ok(())
+        }
+    }
+}
