@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -31,10 +32,40 @@ class MainActivity : AppCompatActivity() {
             isChecked = settings.speakerEnabled
             setOnCheckedChangeListener { _, checked -> settings.speakerEnabled = checked }
         }
+        val speakerBoostLabel = TextView(this).apply {
+            text = "Boost Output (Speaker): ${settings.speakerGainPercent}%"
+        }
+        val speakerBoostBar = SeekBar(this).apply {
+            max = 300
+            progress = settings.speakerGainPercent
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                    settings.speakerGainPercent = value
+                    speakerBoostLabel.text = "Boost Output (Speaker): ${value}%"
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) {}
+                override fun onStopTrackingTouch(bar: SeekBar?) {}
+            })
+        }
         val micSwitch = Switch(this).apply {
             text = "Mikrofon"
             isChecked = settings.micEnabled
             setOnCheckedChangeListener { _, checked -> settings.micEnabled = checked }
+        }
+        val micBoostLabel = TextView(this).apply {
+            text = "Boost Input (Mikrofon): ${settings.micGainPercent}%"
+        }
+        val micBoostBar = SeekBar(this).apply {
+            max = 300
+            progress = settings.micGainPercent
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                    settings.micGainPercent = value
+                    micBoostLabel.text = "Boost Input (Mikrofon): ${value}%"
+                }
+                override fun onStartTrackingTouch(bar: SeekBar?) {}
+                override fun onStopTrackingTouch(bar: SeekBar?) {}
+            })
         }
         val monitorBtn = Button(this).apply {
             text = "Monitor tambahan"
@@ -64,8 +95,21 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        listOf(status, scanBtn, speakerSwitch, micSwitch, monitorBtn, touchpadBtn, stats, startBtn, stopBtn)
-            .forEach { root.addView(it) }
+        listOf(
+            status,
+            scanBtn,
+            speakerSwitch,
+            speakerBoostLabel,
+            speakerBoostBar,
+            micSwitch,
+            micBoostLabel,
+            micBoostBar,
+            monitorBtn,
+            touchpadBtn,
+            stats,
+            startBtn,
+            stopBtn,
+        ).forEach { root.addView(it) }
         setContentView(root)
     }
 }

@@ -2,6 +2,7 @@ use anyhow::Result;
 use std::env;
 use std::time::{Duration, Instant};
 
+use phonebridge::audio::gain::apply_gain_s16le;
 use phonebridge::audio::loopback::LoopbackCapture;
 use phonebridge::audio::render::CableRender;
 use phonebridge::config::Config;
@@ -88,7 +89,8 @@ fn cmd_run(cfg: &Config) -> Result<()> {
                         }
                     }
                     PacketType::Audio if hdr.stream == StreamId::Mic => {
-                        if let Ok(audio) = AudioPayload::decode(&payload) {
+                        if let Ok(mut audio) = AudioPayload::decode(&payload) {
+                            apply_gain_s16le(&mut audio.pcm_s16le, cfg.mic_gain_percent);
                             let _ = cable.write(&audio.pcm_s16le);
                         }
                     }

@@ -9,6 +9,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import net.aikeigroup.phonebridge.audio.Gain
 import net.aikeigroup.phonebridge.audio.JitterBuffer
 import net.aikeigroup.phonebridge.audio.Mic
 import net.aikeigroup.phonebridge.audio.Speaker
@@ -98,8 +99,9 @@ class BridgeService : Service() {
                 // Stream microphone uplink if enabled
                 val m = mic
                 if (m != null && c != null) {
-                    val pcm = m.read()
-                    if (pcm != null) {
+                    val rawPcm = m.read()
+                    if (rawPcm != null) {
+                        val pcm = Gain.applyS16Le(rawPcm, settings.micGainPercent)
                         val audioPayload = ByteBuffer.allocate(8 + pcm.size).order(ByteOrder.BIG_ENDIAN)
                         audioPayload.putInt(micSeq.toInt())
                         audioPayload.putInt(micSamplePos.toInt())
@@ -137,7 +139,8 @@ class BridgeService : Service() {
                     val seq = ByteBuffer.wrap(payload, 0, 4).order(ByteOrder.BIG_ENDIAN).int.toLong() and 0xFFFF_FFFFL
                     val pcm = payload.copyOfRange(8, payload.size)
                     jitter.push(seq, pcm)
-                    speaker?.write(jitter.pop())
+                    val boosted = Gain.applyS16Le(jitter.pop(), settings.speakerGainPercent)
+                    speaker?.write(boosted)
                 }
                 PacketConstants.TYPE_STOP -> running.set(false)
             }

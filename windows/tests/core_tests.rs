@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use phonebridge::audio::drift::DriftCorrector;
+use phonebridge::audio::gain::{apply_gain_s16le, clamp_gain, MAX_GAIN_PERCENT};
 use phonebridge::audio::jitter::JitterBuffer;
 use phonebridge::crypto::{
     derive_handshake_keys, derive_session_keys, hex_decode_32, Crypto, ReplayWindow,
@@ -177,4 +178,34 @@ fn test_map_touch_and_input_dedup_release() {
     assert_eq!(reconnect_backoff(1).as_secs(), 2);
     assert_eq!(reconnect_backoff(2).as_secs(), 4);
     assert_eq!(reconnect_backoff(10).as_secs(), 5);
+}
+
+#[test]
+fn test_volume_booster_gain_s16le() {
+    assert_eq!(clamp_gain(500), MAX_GAIN_PERCENT);
+
+    let samples: [i16; 4] = [0, 1000, -1000, 20000];
+    let mut pcm: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+
+    // 100% unity leaves samples unchanged.
+    let orig = pcm.clone();
+    apply_gain_s16le(&mut pcm, 100);
+    assert_eq!(pcm, orig);
+
+    // 200% doubles and saturates at i16::MAX.
+    apply_gain_s16le(&mut pcm, 200);
+    let boosted: Vec<i16> = pcm
+        .chunks_exact(2)
+        .map(|c| i16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    assert_eq!(boosted, vec![0, 2000, -2000, i16::MAX]);
+
+    // Negative clipping at i16::MIN.
+    let mut neg = (-20000i16).to_le_bytes().to_vec();
+    apply_gain_s16le(&mut neg, 300);
+    assert_eq!(i16::from_le_bytes([neg[0], neg[1]]), i16::MIN);
+
+    // 0% mutes completely.
+    apply_gain_s16le(&mut pcm, 0);
+    assert!(pcm.iter().all(|&b| b == 0));
 }

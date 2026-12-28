@@ -7,6 +7,10 @@ use std::path::{Path, PathBuf};
 use crate::crypto::{hex_decode_32, hex_encode};
 use crate::DEFAULT_PORT;
 
+fn default_gain_percent() -> u16 {
+    crate::audio::gain::DEFAULT_GAIN_PERCENT
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     pub bind_ip: String,
@@ -15,6 +19,10 @@ pub struct Config {
     pub protected_key_hex: String,
     pub speaker_enabled: bool,
     pub mic_enabled: bool,
+    #[serde(default = "default_gain_percent")]
+    pub speaker_gain_percent: u16,
+    #[serde(default = "default_gain_percent")]
+    pub mic_gain_percent: u16,
     pub video_monitor_index: usize,
     pub video_width: u32,
     pub video_height: u32,
@@ -32,6 +40,8 @@ impl Config {
             protected_key_hex: hex_encode(&key),
             speaker_enabled: true,
             mic_enabled: false,
+            speaker_gain_percent: default_gain_percent(),
+            mic_gain_percent: default_gain_percent(),
             video_monitor_index: 1,
             video_width: 1280,
             video_height: 720,

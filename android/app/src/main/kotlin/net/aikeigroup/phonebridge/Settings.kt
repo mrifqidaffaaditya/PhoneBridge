@@ -32,6 +32,14 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("mic", false)
         set(value) = prefs.edit().putBoolean("mic", value).apply()
 
+    var speakerGainPercent: Int
+        get() = prefs.getInt("speaker_gain_pct", 100).coerceIn(0, 300)
+        set(value) = prefs.edit().putInt("speaker_gain_pct", value.coerceIn(0, 300)).apply()
+
+    var micGainPercent: Int
+        get() = prefs.getInt("mic_gain_pct", 100).coerceIn(0, 300)
+        set(value) = prefs.edit().putInt("mic_gain_pct", value.coerceIn(0, 300)).apply()
+
     companion object {
         fun parsePairingUri(raw: String): PairingInfo? {
             val uri = Uri.parse(raw)
