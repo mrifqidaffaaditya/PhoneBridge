@@ -1,0 +1,87 @@
+name: CI Build & Test
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  vectors:
+    name: Protocol & Crypto Vectors
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify RFC 8439 / RFC 5869 & PhoneBridge vectors
+        run: python3 scripts/vectors.py --verify
+
+  linux-core:
+    name: Rust Core Tests (Linux)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows
+      - name: Run unit & vector tests
+        run: cargo test --verbose
+      - name: Build binary
+        run: cargo build
+
+  windows-build:
+    name: Windows Host Build & Test
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows
+      - name: Run unit & vector tests
+        run: cargo test --verbose
+      - name: Build release binary
+        run: cargo build --release
+      - name: Upload Windows executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: phonebridge-windows-x64
+          path: windows/target/release/phonebridge.exe
+
+  android-build:
+    name: Android Unit Test & APK Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Run Android unit tests
+        run: gradle testDebugUnitTest --stacktrace
+      - name: Assemble debug APK
+        run: gradle assembleDebug --stacktrace
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: phonebridge-android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk

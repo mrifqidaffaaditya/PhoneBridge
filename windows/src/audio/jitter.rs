@@ -9,6 +9,7 @@ pub struct JitterBuffer {
     min_ms: usize,
     max_ms: usize,
     next_seq: Option<u32>,
+    started: bool,
     queue: BTreeMap<u32, Vec<u8>>,
     received: u64,
     lost: u64,
@@ -25,6 +26,7 @@ impl JitterBuffer {
             min_ms: 20,
             max_ms: 80,
             next_seq: None,
+            started: false,
             queue: BTreeMap::new(),
             received: 0,
             lost: 0,
@@ -82,9 +84,12 @@ impl JitterBuffer {
             return vec![0u8; self.frame_bytes];
         };
 
-        // Wait until initial prefill reaches target depth before draining.
-        if self.queue.len() < self.target_frames() && self.received < self.target_frames() as u64 {
-            return vec![0u8; self.frame_bytes];
+        // Wait until initial prefill reaches target depth before starting playback.
+        if !self.started {
+            if self.queue.len() < self.target_frames() {
+                return vec![0u8; self.frame_bytes];
+            }
+            self.started = true;
         }
 
         self.next_seq = Some(expected.wrapping_add(1));
@@ -111,6 +116,7 @@ impl JitterBuffer {
 
     pub fn reset(&mut self) {
         self.next_seq = None;
+        self.started = false;
         self.queue.clear();
         self.consecutive_good = 0;
     }

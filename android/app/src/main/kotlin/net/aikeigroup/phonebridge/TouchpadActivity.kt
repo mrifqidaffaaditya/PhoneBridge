@@ -6,10 +6,8 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import androidx.appcompat.app.AppCompatActivity
-import net.aikeigroup.phonebridge.input.InputSender
 
 class TouchpadActivity : AppCompatActivity() {
-    private val inputSender = InputSender { /* wired to active BridgeService session */ }
     private var lastX = 0f
     private var lastY = 0f
 
@@ -36,7 +34,7 @@ class TouchpadActivity : AppCompatActivity() {
                     MotionEvent.ACTION_MOVE -> {
                         val dx = (ev.x - lastX).toInt().coerceIn(-32768, 32767).toShort()
                         val dy = (ev.y - lastY).toInt().coerceIn(-32768, 32767).toShort()
-                        inputSender.buildCursorDelta(dx, dy)
+                        BridgeService.sendCursorDelta(dx, dy)
                         lastX = ev.x
                         lastY = ev.y
                     }
@@ -49,11 +47,17 @@ class TouchpadActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             addView(Button(this@TouchpadActivity).apply {
                 text = "Klik Kiri"
-                setOnClickListener { inputSender.sendReliable(inputSender.buildTouchEvent(2, 0f, 0f, 1)) }
+                setOnClickListener {
+                    BridgeService.sendTouchEvent(2, 0f, 0f, 1)
+                    BridgeService.sendTouchEvent(3, 0f, 0f, 1)
+                }
             })
             addView(Button(this@TouchpadActivity).apply {
                 text = "Klik Kanan"
-                setOnClickListener { inputSender.sendReliable(inputSender.buildTouchEvent(2, 0f, 0f, 2)) }
+                setOnClickListener {
+                    BridgeService.sendTouchEvent(2, 0f, 0f, 2)
+                    BridgeService.sendTouchEvent(3, 0f, 0f, 2)
+                }
             })
             addView(Button(this@TouchpadActivity).apply {
                 text = "Esc"

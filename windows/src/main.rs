@@ -3,11 +3,13 @@ use std::env;
 use std::time::{Duration, Instant};
 
 use phonebridge::audio::loopback::LoopbackCapture;
+use phonebridge::audio::render::CableRender;
 use phonebridge::config::Config;
 use phonebridge::input::inject::InputEvent;
 use phonebridge::input::mapping::enable_per_monitor_dpi_awareness;
 use phonebridge::net::packet::{
-    decode_ping_pong, encode_ack, encode_ping_pong, Header, PacketType, StreamId,
+    decode_ping_pong, encode_ack, encode_ping_pong, AudioPayload, ControlCommand, ControlPayload,
+    Header, PacketType, StreamId,
 };
 use phonebridge::net::socket::BridgeSocket;
 use phonebridge::pairing::qr::{build_pairing_uri, render_ascii_qr};
@@ -52,6 +54,8 @@ fn cmd_run(cfg: &Config) -> Result<()> {
     let bind_addr = format!("{}:{}", cfg.bind_ip, cfg.port);
     let socket = BridgeSocket::bind(&bind_addr)?;
     let mut session = ServerSession::new(cfg.pairing_key()?)?;
+    let mut cable = CableRender::new(Some(cfg.cable_device_name.clone()));
+    let _ = cable.open();
     println!("PhoneBridge listening on {}", socket.local_addr()?);
 
     loop {
@@ -80,6 +84,22 @@ fn cmd_run(cfg: &Config) -> Result<()> {
                                 if let Ok(wire) = crypto.seal(pong_hdr, &encode_ping_pong(ts)) {
                                     let _ = socket.send_to(&wire, peer);
                                 }
+                            }
+                        }
+                    }
+                    PacketType::Audio if hdr.stream == StreamId::Mic => {
+                        if let Ok(audio) = AudioPayload::decode(&payload) {
+                            let _ = cable.write(&audio.pcm_s16le);
+                        }
+                    }
+                    PacketType::Control => {
+                        if let Ok(ctrl) = ControlPayload::decode(&payload) {
+                            match ctrl.command {
+                                ControlCommand::SpeakerEnable
+                                | ControlCommand::MicEnable
+                                | ControlCommand::VideoEnable
+                                | ControlCommand::RequestKeyframe
+                                | ControlCommand::StatsReport => {}
                             }
                         }
                     }

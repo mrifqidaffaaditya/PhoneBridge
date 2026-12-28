@@ -61,9 +61,13 @@ class BridgeService : Service() {
             mic = Mic().also { it.start() }
         }
 
+        activeService = this
         net.send(session.buildHello(Build.MODEL ?: "Android"))
         var lastPing = System.currentTimeMillis()
         var lastPong = lastPing
+        var lastRetry = lastPing
+        var micSeq = 0L
+        var micSamplePos = 0L
 
         while (running.get()) {
             val now = System.currentTimeMillis()
@@ -75,8 +79,37 @@ class BridgeService : Service() {
                 }
                 lastPing = now
             }
+            if (session.state == SessionState.CONNECTED && now - lastRetry >= 30L) {
+                inputSender.tickRetries()
+                lastRetry = now
+            }
             if (session.state == SessionState.CONNECTED && now - lastPong > 5_000L) {
                 session.disconnect(reconnect = true)
+            }
+
+            // Send queued input packets from DisplayActivity / TouchpadActivity
+            if (session.state == SessionState.CONNECTED) {
+                val c = session.crypto
+                while (c != null) {
+                    val payload = pendingInputs.poll() ?: break
+                    val hdr = Header(PacketConstants.TYPE_INPUT, PacketConstants.STREAM_INPUT, 0, session.sessionId, 0)
+                    net.send(c.seal(hdr, payload))
+                }
+                // Stream microphone uplink if enabled
+                val m = mic
+                if (m != null && c != null) {
+                    val pcm = m.read()
+                    if (pcm != null) {
+                        val audioPayload = ByteBuffer.allocate(8 + pcm.size).order(ByteOrder.BIG_ENDIAN)
+                        audioPayload.putInt(micSeq.toInt())
+                        audioPayload.putInt(micSamplePos.toInt())
+                        audioPayload.put(pcm)
+                        val hdr = Header(PacketConstants.TYPE_AUDIO, PacketConstants.STREAM_MIC, 0, session.sessionId, 0)
+                        net.send(c.seal(hdr, audioPayload.array()))
+                        micSeq++
+                        micSamplePos += (pcm.size / 2)
+                    }
+                }
             }
 
             val incoming = net.receive() ?: continue
@@ -96,6 +129,10 @@ class BridgeService : Service() {
 
             when (hdr.type) {
                 PacketConstants.TYPE_PONG -> lastPong = System.currentTimeMillis()
+                PacketConstants.TYPE_ACK -> if (payload.size == 4) {
+                    val eventId = ByteBuffer.wrap(payload, 0, 4).order(ByteOrder.BIG_ENDIAN).int
+                    inputSender.onAck(eventId)
+                }
                 PacketConstants.TYPE_AUDIO -> if (hdr.stream == PacketConstants.STREAM_SPEAKER && payload.size >= 8) {
                     val seq = ByteBuffer.wrap(payload, 0, 4).order(ByteOrder.BIG_ENDIAN).int.toLong() and 0xFFFF_FFFFL
                     val pcm = payload.copyOfRange(8, payload.size)
@@ -110,9 +147,18 @@ class BridgeService : Service() {
 
     private fun stopBridge() {
         running.set(false)
+        if (activeService === this) {
+            activeService = null
+        }
+        pendingInputs.clear()
         speaker?.stop(); speaker = null
         mic?.stop(); mic = null
         transport?.close(); transport = null
+    }
+
+    private val pendingInputs = java.util.concurrent.ConcurrentLinkedQueue<ByteArray>()
+    val inputSender = net.aikeigroup.phonebridge.input.InputSender { payload ->
+        pendingInputs.offer(payload)
     }
 
     override fun onDestroy() {
@@ -145,5 +191,23 @@ class BridgeService : Service() {
         const val ACTION_STOP = "net.aikeigroup.phonebridge.STOP"
         private const val CHANNEL_ID = "phonebridge_service"
         private const val NOTIF_ID = 1001
+
+        @Volatile
+        private var activeService: BridgeService? = null
+
+        fun enqueueInput(payload: ByteArray) {
+            activeService?.pendingInputs?.offer(payload)
+        }
+
+        fun sendTouchEvent(kind: Byte, xNorm: Float, yNorm: Float, button: Byte) {
+            val svc = activeService ?: return
+            val payload = svc.inputSender.buildTouchEvent(kind, xNorm, yNorm, button)
+            svc.inputSender.sendReliable(payload)
+        }
+
+        fun sendCursorDelta(dx: Short, dy: Short) {
+            val svc = activeService ?: return
+            svc.pendingInputs.offer(svc.inputSender.buildCursorDelta(dx, dy))
+        }
     }
 }
